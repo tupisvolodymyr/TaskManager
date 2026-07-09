@@ -3,11 +3,12 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.dependencies import get_current_user, require_role
+from app.auth.schemas import Token
+from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_db
-from app.dependencies import get_current_user, require_role
 from app.models import User, UserRole
-from app.schemas import Token, UserCreate, UserRead
-from app.security import create_access_token, hash_password, verify_password
+from app.users.schemas import UserCreate, UserRead
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -24,7 +25,7 @@ async def register(data: UserCreate, db: AsyncSession = Depends(get_db)):
     user = User(
         email=data.email,
         hashed_password=hash_password(data.password),
-        role=data.role,
+        role=UserRole.EXECUTOR,
     )
     db.add(user)
     await db.commit()

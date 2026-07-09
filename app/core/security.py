@@ -1,16 +1,17 @@
+from datetime import datetime, timedelta, timezone
+
 import bcrypt
 import jwt
 
-from app.config import settings
-from datetime import datetime, timedelta, timezone
+from app.core.config import settings
 
 
-
-def hash_password(password: str):
+def hash_password(password: str) -> str:
     hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())
     return hashed.decode()
 
-def verify_password(plain_password: str, hashed_password: str):
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode(), hashed_password.encode())
 
 
