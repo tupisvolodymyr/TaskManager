@@ -9,7 +9,7 @@ from alembic import context
 
 
 config = context.config
-from app.config import settings
+from app.core.config import settings
 from app.database import Base
 import app.models
 

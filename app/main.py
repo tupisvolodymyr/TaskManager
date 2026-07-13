@@ -2,12 +2,17 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.router import router as auth_router
 from app.database import get_db
-from app.routers import auth
+from app.auth.router import router as auth_router
+from app.users.router import router as users_router
+
 
 app = FastAPI(title="TaskManager")
 
-app.include_router(auth.router)
+app.include_router(auth_router)
+app.include_router(auth_router)
+app.include_router(users_router)
 
 
 @app.get("/health")
@@ -19,4 +24,3 @@ def health():
 async def health_db(db: AsyncSession = Depends(get_db)):
     await db.execute(text("SELECT 1"))
     return {"db": "ok"}
-
