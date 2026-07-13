@@ -1,13 +1,14 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user, require_role
 from app.database import get_db
-from app.models import Task, TaskStatus, User, UserRole
+from app.models import Task, TaskStatus, User, UserRole, task_responses
 from app.tasks.schemas import TaskCreate, TaskList, TaskRead
+from app.users.schemas import UserRead
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -33,7 +34,7 @@ async def create_task(
 @router.get("", response_model=TaskList)
 async def list_tasks(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    _: User = Depends(get_current_user),
     status_filter: TaskStatus | None = Query(default=None, alias="status"),
     author_id: int | None = None,
     created_after: datetime | None = None,
@@ -64,9 +65,61 @@ async def list_tasks(
 async def get_task(
     task_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    _: User = Depends(get_current_user),
 ):
     task = await db.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     return task
+
+
+@router.post("/{task_id}/respond", status_code=status.HTTP_201_CREATED)
+async def respond_to_task(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.EXECUTOR)),
+):
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    if task.status != TaskStatus.OPEN:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Task is not open for responses",
+        )
+
+    already = await db.scalar(
+        select(task_responses.c.user_id).where(
+            task_responses.c.task_id == task_id,
+            task_responses.c.user_id == current_user.id,
+        )
+    )
+    if already is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Already responded",
+        )
+
+    await db.execute(
+        insert(task_responses).values(task_id=task_id, user_id=current_user.id)
+    )
+    await db.commit()
+    return {"detail": "Responded", "task_id": task_id, "user_id": current_user.id}
+
+
+@router.get("/{task_id}/responders", response_model=list[UserRead])
+async def list_responders(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    result = await db.scalars(
+        select(User)
+        .join(task_responses, User.id == task_responses.c.user_id)
+        .where(task_responses.c.task_id == task_id)
+    )
+    return result.all()
