@@ -4,13 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import router as auth_router
 from app.database import get_db
-from app.auth.router import router as auth_router
-from app.users.router import router as users_router
 from app.tasks.router import router as tasks_router
+from app.users.router import router as users_router
 
 app = FastAPI(title="TaskManager")
 
-app.include_router(auth_router)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(tasks_router)

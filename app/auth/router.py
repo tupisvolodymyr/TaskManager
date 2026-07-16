@@ -3,7 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_user, require_role
+from app.auth.dependencies import get_current_user
 from app.auth.schemas import Token
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_db
@@ -54,6 +54,3 @@ async def me(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-@router.get("/manager-area")
-async def manager_area(current_user: User = Depends(require_role(UserRole.MANAGER))):
-    return {"message": f"Hello manager {current_user.email}"}
