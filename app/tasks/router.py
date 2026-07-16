@@ -7,10 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user, require_role
 from app.database import get_db
 from app.models import Task, TaskStatus, User, UserRole, task_responses
-from app.tasks.schemas import TaskCreate, TaskList, TaskRead
+from app.tasks.schemas import AssignRequest, TaskCreate, TaskList, TaskRead
 from app.users.schemas import UserRead
+from app.wallet import service as wallet
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
 
 
 @router.post("", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
@@ -26,6 +28,7 @@ async def create_task(
         author_id=current_user.id,
     )
     db.add(task)
+    wallet.freeze(db, current_user, task)
     await db.commit()
     await db.refresh(task)
     return task
@@ -70,6 +73,66 @@ async def get_task(
     task = await db.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    return task
+
+
+@router.post("/{task_id}/assign", response_model=TaskRead)
+async def assign_executor(
+    task_id: int,
+    data: AssignRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.MANAGER)),
+):
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    if task.author_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your task")
+    if task.status != TaskStatus.OPEN:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task is not open")
+
+    responded = await db.scalar(
+        select(task_responses.c.user_id).where(
+            task_responses.c.task_id == task_id,
+            task_responses.c.user_id == data.executor_id,
+        )
+    )
+    if responded is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User did not respond to this task",
+        )
+
+    task.executor_id = data.executor_id
+    task.status = TaskStatus.IN_PROGRESS
+    await db.commit()
+    await db.refresh(task)
+    return task
+
+
+@router.post("/{task_id}/submit", response_model=TaskRead)
+async def submit_task(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.EXECUTOR)),
+):
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    if task.executor_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not the assigned executor",
+        )
+    if task.status != TaskStatus.IN_PROGRESS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Task is not in progress",
+        )
+
+    task.status = TaskStatus.SUBMITTED
+    await db.commit()
+    await db.refresh(task)
     return task
 
 
@@ -123,3 +186,46 @@ async def list_responders(
         .where(task_responses.c.task_id == task_id)
     )
     return result.all()
+
+
+@router.post("/{task_id}/approve", response_model=TaskRead)
+async def approve_task(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.MANAGER)),
+):
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    if task.author_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your task")
+    if task.status != TaskStatus.SUBMITTED:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task is not submitted")
+
+    executor = await db.get(User, task.executor_id)
+    wallet.payout(db, current_user, executor, task)
+    task.status = TaskStatus.APPROVED
+    await db.commit()
+    await db.refresh(task)
+    return task
+
+
+@router.post("/{task_id}/reject", response_model=TaskRead)
+async def reject_task(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.MANAGER)),
+):
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    if task.author_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your task")
+    if task.status != TaskStatus.SUBMITTED:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task is not submitted")
+
+    wallet.refund(db, current_user, task)
+    task.status = TaskStatus.REJECTED
+    await db.commit()
+    await db.refresh(task)
+    return task

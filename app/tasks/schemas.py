@@ -28,3 +28,7 @@ class TaskRead(BaseModel):
 class TaskList(BaseModel):
     total: int
     items: list[TaskRead]
+
+
+class AssignRequest(BaseModel):
+    executor_id: int
